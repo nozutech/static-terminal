@@ -1,14 +1,20 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+mod ipc;
+mod pty;
+mod session;
+
+use session::SessionState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .manage(SessionState::default())
+        .invoke_handler(tauri::generate_handler![
+            ipc::commands::session_spawn,
+            ipc::commands::session_write,
+            ipc::commands::session_resize,
+            ipc::commands::session_close,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
