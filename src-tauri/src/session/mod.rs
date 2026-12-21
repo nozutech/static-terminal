@@ -1,7 +1,9 @@
 mod error;
 mod id;
+mod registry;
 mod runtime;
 
 pub(crate) use error::SessionError;
 pub(crate) use id::SessionId;
-pub(crate) use runtime::{SessionState, SpawnRequest};
+pub(crate) use registry::SessionRegistry;
+pub(crate) use runtime::SpawnRequest;

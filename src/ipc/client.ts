@@ -29,26 +29,15 @@ export type SessionClient = {
   onExit(id: SessionId, cb: (code: number | null) => void): Unlisten;
 };
 
-let tail: Promise<void> = Promise.resolve();
-
-// Spawn and close must run one at a time. A remount can ask for a new
-// session before the previous spawn has returned an id to close.
-export function enqueueSession<T>(task: () => Promise<T>): Promise<T> {
-  const run = tail.then(task, task);
-  tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
-
 function createSessionClient(): SessionClient {
   const outputListeners = new Map<SessionId, (data: Uint8Array) => void>();
   const outputBuffers = new Map<SessionId, Uint8Array[]>();
   const exitListeners = new Map<SessionId, (code: number | null) => void>();
   const exitBuffers = new Map<SessionId, number | null>();
+  const retired = new Set<SessionId>();
 
   const deliverOutput = (id: SessionId, bytes: Uint8Array) => {
+    if (retired.has(id)) return;
     const listener = outputListeners.get(id);
     if (listener) {
       listener(bytes);
@@ -61,7 +50,7 @@ function createSessionClient(): SessionClient {
 
   void listen("session://exit", (event) => {
     const exit = parseSessionExit(event.payload);
-    if (!exit) return;
+    if (!exit || retired.has(exit.sessionId)) return;
     const listener = exitListeners.get(exit.sessionId);
     if (listener) listener(exit.code);
     else exitBuffers.set(exit.sessionId, exit.code);
@@ -107,6 +96,7 @@ function createSessionClient(): SessionClient {
     },
 
     async close(id) {
+      retired.add(id);
       outputListeners.delete(id);
       outputBuffers.delete(id);
       exitListeners.delete(id);

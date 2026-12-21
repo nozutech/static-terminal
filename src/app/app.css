@@ -2,12 +2,16 @@
   color-scheme: dark;
 }
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root,
-.app,
-.terminal-host,
-.terminal-screen {
+.app {
   height: 100%;
 }
 
@@ -19,10 +23,133 @@ body,
   overflow: hidden;
 }
 
+.app {
+  display: flex;
+  flex-direction: column;
+  background: #161718;
+  color: #e6e4df;
+  font-family: ui-monospace, SF Mono, Menlo, Monaco, Consolas, monospace;
+}
+
+.session-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 40px;
+  padding: 6px 8px;
+  background: #101112;
+  border-bottom: 1px solid #2a2c30;
+  overflow-x: auto;
+}
+
+.session-bar button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.session-bar button:focus-visible {
+  outline: 1px solid #5c6370;
+  outline-offset: 2px;
+}
+
+.session-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 28px;
+  padding-left: 10px;
+  border-radius: 6px;
+  color: #9a9a94;
+}
+
+.session-tab:hover {
+  background: #1c1e21;
+}
+
+.session-tab[data-active="true"] {
+  background: #161718;
+  color: #e6e4df;
+}
+
+.session-tab[data-active="true"]:hover {
+  background: #1a1c1e;
+}
+
+.session-tab[data-exited="true"] {
+  color: #6f737a;
+}
+
+.session-tab-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-tab-close {
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  border-radius: 4px;
+  color: #8b9098;
+  line-height: 1;
+}
+
+.session-tab-close:hover {
+  background: #2a2c30;
+  color: #e6e4df;
+}
+
+.session-new {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: #c8c6c0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.session-new:hover {
+  background: #1c1e21;
+}
+
+.terminal-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.terminal-empty {
+  margin: 0;
+  padding: 18px 16px;
+  color: #6f737a;
+  font-size: 13px;
+}
+
 .terminal-host {
-  box-sizing: border-box;
+  position: absolute;
+  inset: 0;
   padding: 10px 12px 8px;
   background: #161718;
+}
+
+.terminal-host[data-active="false"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.terminal-host[data-active="true"] {
+  z-index: 1;
+}
+
+.terminal-screen {
+  height: 100%;
 }
 
 .terminal-screen .xterm {

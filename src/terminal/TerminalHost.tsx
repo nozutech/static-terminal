@@ -1,21 +1,22 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { enqueueSession, sessionClient } from "../ipc/client";
-import type { SessionId } from "../ipc/protocol";
+import { tabStore } from "../session/store";
+import type { TabId } from "../session/types";
 import { attachFit } from "./fit";
 
 const encoder = new TextEncoder();
 
-function errorText(error: unknown): string {
-  if (typeof error === "string" && error.length > 0) return error;
-  if (error instanceof Error && error.message) return error.message;
-  return "error desconocido";
-}
-
-export function TerminalHost() {
+export function TerminalHost({
+  tabId,
+  active,
+}: {
+  tabId: TabId;
+  active: boolean;
+}) {
   const screenRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const fitterRef = useRef<ReturnType<typeof attachFit> | null>(null);
 
   useEffect(() => {
     const screen = screenRef.current;
@@ -53,95 +54,66 @@ export function TerminalHost() {
       },
     });
     term.open(screen);
-    term.focus();
     termRef.current = term;
-
     const fitter = attachFit(term);
-    const initial = fitter.fit() ?? { cols: 80, rows: 24 };
-    let latest = initial;
-    let cancelled = false;
-    let sessionId: SessionId | null = null;
-    let stopOutput: (() => void) | null = null;
-    let stopExit: (() => void) | null = null;
-    const pendingInput: Uint8Array[] = [];
+    fitterRef.current = fitter;
 
+    let cancelled = false;
     const onData = term.onData((data) => {
-      const bytes = encoder.encode(data);
-      const id = sessionId;
-      if (!id) {
-        pendingInput.push(bytes);
-        return;
-      }
-      void sessionClient.write(id, bytes).catch(() => {});
+      tabStore.write(tabId, encoder.encode(data));
     });
-    const onResize = term.onResize(({ cols, rows }) => {
-      if (cols < 1 || rows < 1) return;
-      latest = { cols, rows };
-      const id = sessionId;
-      if (!id) return;
-      void sessionClient.resize(id, latest).catch(() => {});
+    const stopOutput = tabStore.onOutput(tabId, (data) => {
+      if (!cancelled) term.write(data);
     });
-    const observer = new ResizeObserver(() => {
+    const stopExit = tabStore.onExit(tabId, (code) => {
       if (cancelled) return;
-      fitter.fit();
+      const suffix = code === null || code === 0 ? "" : ` (${code})`;
+      term.write(`\r\n[proceso terminado${suffix}]\r\n`);
+    });
+    const stopError = tabStore.onSpawnError(tabId, (message) => {
+      if (cancelled) return;
+      term.write(`\r\n[no se pudo abrir la sesión: ${message}]\r\n`);
+    });
+
+    const publishSize = () => {
+      if (cancelled) return;
+      const fitted = fitter.fit();
+      if (fitted) tabStore.resize(tabId, fitted);
+    };
+    publishSize();
+    const observer = new ResizeObserver(() => {
+      publishSize();
     });
     observer.observe(screen);
-
-    void enqueueSession(async () => {
-      try {
-        const id = await sessionClient.spawn({
-          cols: initial.cols,
-          rows: initial.rows,
-        });
-        if (cancelled) {
-          await sessionClient.close(id);
-          return;
-        }
-        sessionId = id;
-        for (const chunk of pendingInput) {
-          void sessionClient.write(id, chunk).catch(() => {});
-        }
-        pendingInput.length = 0;
-        stopOutput = sessionClient.onOutput(id, (data) => {
-          if (!cancelled) term.write(data);
-        });
-        stopExit = sessionClient.onExit(id, (code) => {
-          if (cancelled) return;
-          const suffix = code === null || code === 0 ? "" : ` (${code})`;
-          term.write(`\r\n[proceso terminado${suffix}]\r\n`);
-        });
-        if (latest.cols !== initial.cols || latest.rows !== initial.rows) {
-          void sessionClient.resize(id, latest).catch(() => {});
-        }
-      } catch (error) {
-        if (!cancelled) {
-          term.write(
-            `\r\n[no se pudo abrir la sesión: ${errorText(error)}]\r\n`,
-          );
-        }
-      }
-    });
 
     return () => {
       cancelled = true;
       observer.disconnect();
       onData.dispose();
-      onResize.dispose();
-      stopOutput?.();
-      stopExit?.();
+      stopOutput();
+      stopExit();
+      stopError();
       term.dispose();
       termRef.current = null;
-      if (sessionId) {
-        const id = sessionId;
-        sessionId = null;
-        void enqueueSession(() => sessionClient.close(id)).catch(() => {});
-      }
+      fitterRef.current = null;
     };
-  }, []);
+  }, [tabId]);
+
+  useEffect(() => {
+    if (!active) return;
+    const term = termRef.current;
+    term?.focus();
+    const fitted = fitterRef.current?.fit();
+    if (fitted) tabStore.resize(tabId, fitted);
+    if (term && term.rows > 0) term.refresh(0, term.rows - 1);
+  }, [active, tabId]);
 
   return (
     <div
       className="terminal-host"
+      data-active={active ? "true" : "false"}
+      inert={!active}
+      aria-hidden={!active}
       onMouseDown={() => termRef.current?.focus()}
     >
       <div ref={screenRef} className="terminal-screen" />

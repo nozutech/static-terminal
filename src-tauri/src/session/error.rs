@@ -2,7 +2,6 @@ use std::fmt;
 
 #[derive(Debug)]
 pub(crate) enum SessionError {
-    AlreadyRunning,
     NotFound,
     InvalidSize,
     Pty(String),
@@ -12,7 +11,6 @@ pub(crate) enum SessionError {
 impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AlreadyRunning => write!(f, "a session is already running"),
             Self::NotFound => write!(f, "session not found"),
             Self::InvalidSize => write!(f, "terminal size must be at least 1x1"),
             Self::Pty(message) => write!(f, "pty error: {message}"),

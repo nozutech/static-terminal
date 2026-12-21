@@ -1,20 +1,11 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use portable_pty::{Child, MasterPty};
-use tauri::AppHandle;
-use tauri::ipc::{Channel, InvokeResponseBody};
 
-use crate::ipc::events::emit_exit;
-use crate::pty::{read_loop, spawn_shell};
-use crate::session::{SessionError, SessionId};
-
-/// One live PTY. Step 2 replaces this slot with a registry of sessions.
-#[derive(Clone, Default)]
-pub(crate) struct SessionState {
-    inner: Arc<Mutex<Option<LiveSession>>>,
-}
+use crate::pty::spawn_shell;
+use crate::session::SessionError;
 
 pub(crate) struct SpawnRequest {
     pub(crate) cwd: Option<PathBuf>,
@@ -22,8 +13,19 @@ pub(crate) struct SpawnRequest {
     pub(crate) rows: u16,
 }
 
-struct LiveSession {
-    id: SessionId,
+pub(super) struct OpenedSession {
+    pub(super) session: LiveSession,
+    pub(super) handle: SessionHandle,
+    pub(super) reader: Box<dyn Read + Send>,
+}
+
+/// Dropping this kills the PTY. Cloned handles do not.
+pub(super) struct LiveSession {
+    handle: SessionHandle,
+}
+
+#[derive(Clone)]
+pub(super) struct SessionHandle {
     shared: Arc<PtyShared>,
 }
 
@@ -33,77 +35,46 @@ struct PtyShared {
     child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
 }
 
-impl SessionState {
-    pub(crate) fn spawn(
-        &self,
-        app: AppHandle,
-        request: SpawnRequest,
-        on_output: Channel<InvokeResponseBody>,
-    ) -> Result<SessionId, SessionError> {
-        let mut slot = lock(&self.inner);
-        if slot.is_some() {
-            return Err(SessionError::AlreadyRunning);
-        }
-
-        let spawned = spawn_shell(request.cwd.as_deref(), request.cols, request.rows)?;
-        let id = SessionId::new();
-        let shared = Arc::new(PtyShared {
+pub(super) fn open_session(request: SpawnRequest) -> Result<OpenedSession, SessionError> {
+    let spawned = spawn_shell(request.cwd.as_deref(), request.cols, request.rows)?;
+    let handle = SessionHandle {
+        shared: Arc::new(PtyShared {
             master: Mutex::new(spawned.master),
             writer: Mutex::new(spawned.writer),
             child: Mutex::new(Some(spawned.child)),
-        });
-        let reader = spawned.reader;
+        }),
+    };
+    Ok(OpenedSession {
+        session: LiveSession {
+            handle: handle.clone(),
+        },
+        handle,
+        reader: spawned.reader,
+    })
+}
 
-        *slot = Some(LiveSession {
-            id: id.clone(),
-            shared: Arc::clone(&shared),
-        });
-
-        let slot_handle = Arc::clone(&self.inner);
-        let id_for_reader = id.clone();
-        let started = std::thread::Builder::new()
-            .name("pty-reader".into())
-            .spawn(move || {
-                read_loop(reader, |chunk| {
-                    on_output
-                        .send(InvokeResponseBody::Raw(chunk.to_vec()))
-                        .is_ok()
-                });
-                let code = reap_child(&shared.child);
-                {
-                    let mut guard = lock(&slot_handle);
-                    if guard.as_ref().is_some_and(|live| live.id == id_for_reader) {
-                        guard.take();
-                    }
-                }
-                emit_exit(&app, &id_for_reader, code);
-            });
-
-        if let Err(err) = started {
-            slot.take();
-            return Err(SessionError::Io(err));
-        }
-
-        Ok(id)
+impl LiveSession {
+    pub(super) fn handle(&self) -> SessionHandle {
+        self.handle.clone()
     }
+}
 
-    pub(crate) fn write(&self, id: &SessionId, data: &[u8]) -> Result<(), SessionError> {
-        if data.is_empty() {
-            return Ok(());
-        }
-        let shared = self.shared(id)?;
-        let mut writer = lock(&shared.writer);
+impl Drop for LiveSession {
+    fn drop(&mut self) {
+        self.handle.kill();
+    }
+}
+
+impl SessionHandle {
+    pub(super) fn write(&self, data: &[u8]) -> Result<(), SessionError> {
+        let mut writer = lock(&self.shared.writer);
         writer.write_all(data)?;
         writer.flush()?;
         Ok(())
     }
 
-    pub(crate) fn resize(&self, id: &SessionId, cols: u16, rows: u16) -> Result<(), SessionError> {
-        if cols == 0 || rows == 0 {
-            return Err(SessionError::InvalidSize);
-        }
-        let shared = self.shared(id)?;
-        shared
+    pub(super) fn resize(&self, cols: u16, rows: u16) -> Result<(), SessionError> {
+        self.shared
             .master
             .lock()
             .unwrap_or_else(|err| err.into_inner())
@@ -116,36 +87,12 @@ impl SessionState {
             .map_err(|err| SessionError::Pty(err.to_string()))
     }
 
-    pub(crate) fn close(&self, id: &SessionId) -> Result<(), SessionError> {
-        let mut slot = lock(&self.inner);
-        match slot.as_ref() {
-            Some(session) if &session.id == id => {
-                slot.take();
-                Ok(())
-            }
-            Some(_) => Err(SessionError::NotFound),
-            None => Ok(()),
-        }
+    pub(super) fn reap(&self) -> Option<i32> {
+        reap_child(&self.shared.child)
     }
 
-    fn shared(&self, id: &SessionId) -> Result<Arc<PtyShared>, SessionError> {
-        let slot = lock(&self.inner);
-        slot.as_ref()
-            .filter(|session| &session.id == id)
-            .map(|session| Arc::clone(&session.shared))
-            .ok_or(SessionError::NotFound)
-    }
-}
-
-impl Drop for LiveSession {
-    fn drop(&mut self) {
-        self.shared.kill();
-    }
-}
-
-impl PtyShared {
     fn kill(&self) {
-        let mut child = lock(&self.child);
+        let mut child = lock(&self.shared.child);
         let Some(child) = child.as_mut() else {
             return;
         };
