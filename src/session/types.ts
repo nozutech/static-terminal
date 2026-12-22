@@ -1,12 +1,9 @@
-import type { SessionId } from "../ipc/protocol";
+import type { ForegroundProcess, SessionId } from "../ipc/protocol";
+
+export type { ForegroundProcess };
 
 export type TabId = string & { readonly __brand: "TabId" };
-
-export type ForegroundProcess = {
-  pid: number;
-  comm: string;
-  argv0: string | null;
-};
+export type AgentId = string & { readonly __brand: "AgentId" };
 
 export type SessionRuntime =
   | { kind: "starting" }

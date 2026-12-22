@@ -1,5 +1,5 @@
 import { sessionClient, type TermSize } from "../ipc/client";
-import type { SessionId } from "../ipc/protocol";
+import type { ForegroundProcess, SessionId } from "../ipc/protocol";
 import type { Tab, TabId, TabSnapshot } from "./types";
 
 const INITIAL_SIZE: TermSize = { cols: 80, rows: 24 };
@@ -16,6 +16,7 @@ type Entry = {
   task: Promise<void>;
   pendingWrites: Uint8Array[];
   pendingSize: TermSize | null;
+  pendingForeground: { value: ForegroundProcess | null } | null;
   outputListener: OutputListener | null;
   outputBuffer: Uint8Array[];
   exitListener: ExitListener | null;
@@ -23,6 +24,7 @@ type Entry = {
   spawnError: string | null;
   stopOutput: (() => void) | null;
   stopExit: (() => void) | null;
+  stopForeground: (() => void) | null;
 };
 
 let nextNumber = 1;
@@ -49,10 +51,49 @@ function errorText(error: unknown): string {
   return "error desconocido";
 }
 
+function sameForeground(
+  left: ForegroundProcess | null,
+  right: ForegroundProcess | null,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.pid === right.pid &&
+    left.comm === right.comm &&
+    left.argv0 === right.argv0 &&
+    left.argv.length === right.argv.length &&
+    left.argv.every((arg, index) => arg === right.argv[index])
+  );
+}
+
+function autoTitleFor(proc: ForegroundProcess | null): string {
+  if (!proc) return "";
+  return proc.comm;
+}
+
 function pushOutput(entry: Entry, data: Uint8Array) {
   if (entry.discarded) return;
   if (entry.outputListener) entry.outputListener(data);
   else entry.outputBuffer.push(data);
+}
+
+function applyForeground(entry: Entry, proc: ForegroundProcess | null) {
+  if (entry.discarded) return;
+  if (entry.tab.runtime.kind === "starting") {
+    entry.pendingForeground = { value: proc };
+    return;
+  }
+  if (entry.tab.runtime.kind !== "running") return;
+  if (sameForeground(entry.tab.runtime.foreground, proc)) return;
+  entry.tab = {
+    ...entry.tab,
+    runtime: {
+      ...entry.tab.runtime,
+      foreground: proc,
+      autoTitle: autoTitleFor(proc),
+    },
+  };
+  publish();
 }
 
 function markExited(entry: Entry, code: number | null) {
@@ -116,15 +157,21 @@ async function boot(entry: Entry) {
   entry.stopExit = sessionClient.onExit(sessionId, (code) => {
     markExited(entry, code);
   });
+  entry.stopForeground = sessionClient.onForeground(sessionId, (proc) => {
+    applyForeground(entry, proc);
+  });
   if (entry.discarded || entry.tab.runtime.kind === "exited") return;
 
+  const pending = entry.pendingForeground;
+  entry.pendingForeground = null;
+  const foreground = pending?.value ?? null;
   entry.tab = {
     ...entry.tab,
     runtime: {
       kind: "running",
       sessionId,
-      foreground: null,
-      autoTitle: "",
+      foreground,
+      autoTitle: autoTitleFor(foreground),
     },
   };
   publish();
@@ -159,6 +206,7 @@ export const tabStore = {
       task: Promise.resolve(),
       pendingWrites: [],
       pendingSize: null,
+      pendingForeground: null,
       outputListener: null,
       outputBuffer: [],
       exitListener: null,
@@ -166,6 +214,7 @@ export const tabStore = {
       spawnError: null,
       stopOutput: null,
       stopExit: null,
+      stopForeground: null,
     };
     entries.push(entry);
     entry.task = boot(entry);
@@ -187,6 +236,7 @@ export const tabStore = {
     await entry.task;
     entry.stopOutput?.();
     entry.stopExit?.();
+    entry.stopForeground?.();
     entry.outputListener = null;
     entry.exitListener = null;
     entry.errorListener = null;

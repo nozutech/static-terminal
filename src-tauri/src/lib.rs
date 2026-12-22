@@ -1,4 +1,5 @@
 mod ipc;
+mod process;
 mod pty;
 mod session;
 

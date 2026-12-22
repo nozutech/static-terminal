@@ -3,7 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import {
   parseOutputChunk,
   parseSessionExit,
+  parseSessionForeground,
   parseSessionId,
+  type ForegroundProcess,
   type SessionId,
 } from "./protocol";
 
@@ -27,6 +29,10 @@ export type SessionClient = {
   close(id: SessionId): Promise<void>;
   onOutput(id: SessionId, cb: (data: Uint8Array) => void): Unlisten;
   onExit(id: SessionId, cb: (code: number | null) => void): Unlisten;
+  onForeground(
+    id: SessionId,
+    cb: (proc: ForegroundProcess | null) => void,
+  ): Unlisten;
 };
 
 function createSessionClient(): SessionClient {
@@ -34,6 +40,11 @@ function createSessionClient(): SessionClient {
   const outputBuffers = new Map<SessionId, Uint8Array[]>();
   const exitListeners = new Map<SessionId, (code: number | null) => void>();
   const exitBuffers = new Map<SessionId, number | null>();
+  const foregroundListeners = new Map<
+    SessionId,
+    (proc: ForegroundProcess | null) => void
+  >();
+  const foregroundBuffers = new Map<SessionId, ForegroundProcess | null>();
   const retired = new Set<SessionId>();
 
   const deliverOutput = (id: SessionId, bytes: Uint8Array) => {
@@ -54,6 +65,14 @@ function createSessionClient(): SessionClient {
     const listener = exitListeners.get(exit.sessionId);
     if (listener) listener(exit.code);
     else exitBuffers.set(exit.sessionId, exit.code);
+  }).catch(() => {});
+
+  void listen("session://foreground", (event) => {
+    const snapshot = parseSessionForeground(event.payload);
+    if (!snapshot || retired.has(snapshot.sessionId)) return;
+    const listener = foregroundListeners.get(snapshot.sessionId);
+    if (listener) listener(snapshot.foreground);
+    else foregroundBuffers.set(snapshot.sessionId, snapshot.foreground);
   }).catch(() => {});
 
   return {
@@ -101,6 +120,8 @@ function createSessionClient(): SessionClient {
       outputBuffers.delete(id);
       exitListeners.delete(id);
       exitBuffers.delete(id);
+      foregroundListeners.delete(id);
+      foregroundBuffers.delete(id);
       await invoke("session_close", { sessionId: id });
     },
 
@@ -125,6 +146,18 @@ function createSessionClient(): SessionClient {
       exitListeners.set(id, cb);
       return () => {
         if (exitListeners.get(id) === cb) exitListeners.delete(id);
+      };
+    },
+
+    onForeground(id, cb) {
+      if (foregroundBuffers.has(id)) {
+        const proc = foregroundBuffers.get(id) ?? null;
+        foregroundBuffers.delete(id);
+        cb(proc);
+      }
+      foregroundListeners.set(id, cb);
+      return () => {
+        if (foregroundListeners.get(id) === cb) foregroundListeners.delete(id);
       };
     },
   };

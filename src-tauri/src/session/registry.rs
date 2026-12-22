@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::process::{ForegroundProcess, ProcessWatch};
 use crate::pty::read_loop;
 use crate::session::runtime::{self, LiveSession, SpawnRequest};
 use crate::session::{SessionError, SessionId};
@@ -17,6 +18,7 @@ impl SessionRegistry {
         request: SpawnRequest,
         on_output: impl Fn(&[u8]) -> bool + Send + 'static,
         on_exit: impl FnOnce(&SessionId, Option<i32>) + Send + 'static,
+        on_foreground: impl Fn(&SessionId, Option<ForegroundProcess>) + Send + 'static,
     ) -> Result<SessionId, SessionError> {
         let runtime::OpenedSession {
             session,
@@ -27,6 +29,21 @@ impl SessionRegistry {
         {
             let mut sessions = lock(&self.sessions);
             sessions.insert(id.clone(), session);
+        }
+
+        let watch_handle = session_handle(&self.sessions, &id)?;
+        let id_for_watch = id.clone();
+        let watched = std::thread::Builder::new()
+            .name(format!("watch-{}", id.as_str()))
+            .spawn(move || {
+                ProcessWatch::run(watch_handle, |foreground| {
+                    on_foreground(&id_for_watch, foreground);
+                });
+            });
+        if let Err(err) = watched {
+            let mut sessions = lock(&self.sessions);
+            sessions.remove(&id);
+            return Err(SessionError::Io(err));
         }
 
         let sessions = Arc::clone(&self.sessions);
@@ -98,6 +115,17 @@ impl Drop for SessionRegistry {
     }
 }
 
+fn session_handle(
+    sessions: &Mutex<HashMap<SessionId, LiveSession>>,
+    id: &SessionId,
+) -> Result<crate::session::SessionHandle, SessionError> {
+    let sessions = lock(sessions);
+    sessions
+        .get(id)
+        .map(|session| session.handle())
+        .ok_or(SessionError::NotFound)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
@@ -106,7 +134,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn request() -> SpawnRequest {
         SpawnRequest {
@@ -128,6 +156,7 @@ mod tests {
                 },
                 |_| true,
                 |_, _| {},
+                |_, _| {},
             )
             .unwrap_err();
         assert!(matches!(err, SessionError::InvalidSize));
@@ -139,20 +168,30 @@ mod tests {
         let registry = SessionRegistry::default();
         let (tx, rx) = mpsc::channel();
         let first = registry
-            .spawn(request(), |_| true, {
-                let tx = tx.clone();
-                move |_, _| {
-                    let _ = tx.send(());
-                }
-            })
+            .spawn(
+                request(),
+                |_| true,
+                {
+                    let tx = tx.clone();
+                    move |_, _| {
+                        let _ = tx.send(());
+                    }
+                },
+                |_, _| {},
+            )
             .unwrap();
         let second = registry
-            .spawn(request(), |_| true, {
-                let tx = tx.clone();
-                move |_, _| {
-                    let _ = tx.send(());
-                }
-            })
+            .spawn(
+                request(),
+                |_| true,
+                {
+                    let tx = tx.clone();
+                    move |_, _| {
+                        let _ = tx.send(());
+                    }
+                },
+                |_, _| {},
+            )
             .unwrap();
         assert_ne!(first, second);
 
@@ -175,5 +214,40 @@ mod tests {
             .expect("first session reader did not exit");
         rx.recv_timeout(Duration::from_secs(3))
             .expect("second session reader did not exit");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_reports_foreground_process() {
+        let registry = SessionRegistry::default();
+        let (tx, rx) = mpsc::channel();
+        let id = registry
+            .spawn(
+                request(),
+                |_| true,
+                |_, _| {},
+                move |_, proc| {
+                    let _ = tx.send(proc);
+                },
+            )
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut seen = None;
+        while Instant::now() < deadline {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(Some(proc)) => {
+                    seen = Some(proc);
+                    break;
+                }
+                Ok(None) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+
+        registry.close(&id).unwrap();
+        let proc = seen.expect("watcher never reported a foreground process");
+        assert!(proc.pid > 0);
+        assert!(!proc.comm.is_empty());
     }
 }

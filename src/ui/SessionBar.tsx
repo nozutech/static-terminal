@@ -1,3 +1,5 @@
+import { AgentLogo } from "../agents/AgentLogo";
+import { tabAgent } from "../session/selectors";
 import { tabStore } from "../session/store";
 import type { Tab, TabId } from "../session/types";
 
@@ -32,7 +34,8 @@ export function SessionBar({
               className="session-tab-label"
               onClick={() => tabStore.activate(tab.id)}
             >
-              {tab.label}
+              <AgentLogo agent={tabAgent(tab)} />
+              <span className="session-tab-title">{tab.label}</span>
             </button>
             <button
               type="button"

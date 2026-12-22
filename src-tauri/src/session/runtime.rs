@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use portable_pty::{Child, MasterPty};
@@ -25,7 +26,7 @@ pub(super) struct LiveSession {
 }
 
 #[derive(Clone)]
-pub(super) struct SessionHandle {
+pub(crate) struct SessionHandle {
     shared: Arc<PtyShared>,
 }
 
@@ -33,6 +34,7 @@ struct PtyShared {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
+    alive: AtomicBool,
 }
 
 pub(super) fn open_session(request: SpawnRequest) -> Result<OpenedSession, SessionError> {
@@ -42,6 +44,7 @@ pub(super) fn open_session(request: SpawnRequest) -> Result<OpenedSession, Sessi
             master: Mutex::new(spawned.master),
             writer: Mutex::new(spawned.writer),
             child: Mutex::new(Some(spawned.child)),
+            alive: AtomicBool::new(true),
         }),
     };
     Ok(OpenedSession {
@@ -88,10 +91,28 @@ impl SessionHandle {
     }
 
     pub(super) fn reap(&self) -> Option<i32> {
+        self.shared.alive.store(false, Ordering::SeqCst);
         reap_child(&self.shared.child)
     }
 
+    pub(crate) fn is_alive(&self) -> bool {
+        self.shared.alive.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn foreground_pid(&self) -> Option<u32> {
+        #[cfg(unix)]
+        {
+            let pid = lock(&self.shared.master).process_group_leader()?;
+            u32::try_from(pid).ok().filter(|pid| *pid > 0)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
     fn kill(&self) {
+        self.shared.alive.store(false, Ordering::SeqCst);
         let mut child = lock(&self.shared.child);
         let Some(child) = child.as_mut() else {
             return;

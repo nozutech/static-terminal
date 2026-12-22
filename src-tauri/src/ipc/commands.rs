@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, State};
 
-use crate::ipc::events::emit_exit;
+use crate::ipc::events::{emit_exit, emit_foreground};
 use crate::session::{SessionId, SessionRegistry, SpawnRequest};
 
 #[tauri::command]
@@ -16,6 +16,7 @@ pub(crate) fn session_spawn(
     on_output: Channel<InvokeResponseBody>,
 ) -> Result<SessionId, String> {
     let cwd = cwd.filter(|value| !value.is_empty()).map(PathBuf::from);
+    let app_for_exit = app.clone();
     state
         .spawn(
             SpawnRequest { cwd, cols, rows },
@@ -24,7 +25,8 @@ pub(crate) fn session_spawn(
                     .send(InvokeResponseBody::Raw(chunk.to_vec()))
                     .is_ok()
             },
-            move |id, code| emit_exit(&app, id, code),
+            move |id, code| emit_exit(&app_for_exit, id, code),
+            move |id, foreground| emit_foreground(&app, id, foreground),
         )
         .map_err(|err| err.to_string())
 }
