@@ -6,19 +6,19 @@ Este documento fija la forma inicial: dueños de estado, carpetas, tipos y contr
 
 ## Estado actual
 
-El repositorio es un scaffold Tauri 2 + React 19 + TypeScript. Existe un comando `greet` de ejemplo. No hay PTY, xterm.js, detección de proceso ni modelo de pestañas.
+Los cuatro pasos del MVP están implementados: PTY + xterm, varias sesiones, detección de proceso con logo, y chrome de pestaña (título, pin, color, etiquetas) con persistencia.
 
 ## Sistemas y dueños
 
 | Sistema | Hoy | Dueño |
 |---|---|---|
-| Ventana Tauri + IPC | scaffold | `src-tauri` comandos y eventos |
-| PTY, shell, bytes, resize, exit | no existe | Rust `session` + `pty` |
-| Proceso en primer plano del PTY | no existe | Rust `process` |
-| xterm.js, scrollback, fit | no existe | `TerminalHost` por pestaña |
-| Título, pin, color, etiquetas, orden | no existe | store TypeScript + persistencia |
-| Foco, edición inline, sidebar | no existe | estado de UI |
-| Logo del agente | no existe | catálogo TypeScript a partir del proceso |
+| Ventana Tauri + IPC | comandos `session_*` y eventos | `src-tauri` comandos y eventos |
+| PTY, shell, bytes, resize, exit | `SessionRegistry` | Rust `session` + `pty` |
+| Proceso en primer plano del PTY | `ProcessWatch` | Rust `process` |
+| xterm.js, scrollback, fit | un host por pestaña | `TerminalHost` por pestaña |
+| Título, pin, color, etiquetas, orden | store + `persist.ts` | store TypeScript + persistencia |
+| Foco, edición inline, sidebar | `UiState` en el store | estado de UI |
+| Logo del agente | catálogo + assets | catálogo TypeScript a partir del proceso |
 
 Una pestaña son dos hechos distintos: la **sesión viva** (PTY) y la **ficha de sidebar** (título, pin, color, etiquetas). Cada hecho tiene un solo escritor.
 
@@ -115,7 +115,7 @@ src/
 
 `ipc/client.ts` es la única puerta al backend. Los componentes de `ui/` no importan `invoke` ni xterm.
 
-Estas carpetas describen el destino. El scaffold actual sigue en `src/App.tsx` y `src-tauri/src/{lib,main}.rs` hasta que empiece la implementación.
+`SessionBar` de los pasos 2 y 3 queda sustituida por `Sidebar`.
 
 ## Tipos principales
 
@@ -149,6 +149,7 @@ type SessionRuntime =
       sessionId: SessionId;
       foreground: ForegroundProcess | null;
       autoTitle: string;
+      oscTitle: string | null;
     }
   | { kind: "exited"; code: number | null };
 

@@ -62,6 +62,9 @@ export function TerminalHost({
     const onData = term.onData((data) => {
       tabStore.write(tabId, encoder.encode(data));
     });
+    const onTitle = term.onTitleChange((title) => {
+      if (!cancelled) tabStore.setOscTitle(tabId, title);
+    });
     const stopOutput = tabStore.onOutput(tabId, (data) => {
       if (!cancelled) term.write(data);
     });
@@ -90,6 +93,7 @@ export function TerminalHost({
       cancelled = true;
       observer.disconnect();
       onData.dispose();
+      onTitle.dispose();
       stopOutput();
       stopExit();
       stopError();

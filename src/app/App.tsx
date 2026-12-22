@@ -1,25 +1,30 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { tabStore } from "../session/store";
-import { SessionBar } from "../ui/SessionBar";
+import { Sidebar } from "../ui/Sidebar";
 import { TerminalStage } from "../ui/TerminalStage";
 import "./app.css";
 
-let openedInitialTab = false;
+let hydrated = false;
 
 export default function App() {
-  const { tabs, activeTabId } = useSyncExternalStore(
+  const { tabs, ui } = useSyncExternalStore(
     tabStore.subscribe,
     tabStore.getSnapshot,
   );
 
   useEffect(() => {
-    if (openedInitialTab) return;
-    openedInitialTab = true;
-    void tabStore.createTab();
+    if (hydrated) return;
+    hydrated = true;
+    tabStore.hydrate();
   }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && tabStore.getSnapshot().ui.editingTabId) {
+        event.preventDefault();
+        tabStore.cancelEdit();
+        return;
+      }
       if (!event.metaKey || event.altKey || event.shiftKey || event.repeat) return;
       const key = event.key.toLowerCase();
       if (key === "t") {
@@ -27,8 +32,12 @@ export default function App() {
         void tabStore.createTab();
       } else if (key === "w") {
         event.preventDefault();
-        const id = tabStore.getSnapshot().activeTabId;
+        const id = tabStore.getSnapshot().ui.activeTabId;
         if (id) void tabStore.closeTab(id);
+      } else if (key === "b") {
+        event.preventDefault();
+        const collapsed = tabStore.getSnapshot().ui.sidebarCollapsed;
+        tabStore.setSidebarCollapsed(!collapsed);
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -37,10 +46,10 @@ export default function App() {
 
   return (
     <main className="app">
-      <SessionBar tabs={tabs} activeTabId={activeTabId} />
+      <Sidebar tabs={tabs} ui={ui} />
       <TerminalStage
         tabIds={tabs.map((tab) => tab.id)}
-        activeTabId={activeTabId}
+        activeTabId={ui.activeTabId}
       />
     </main>
   );

@@ -1,6 +1,16 @@
 import { sessionClient, type TermSize } from "../ipc/client";
 import type { ForegroundProcess, SessionId } from "../ipc/protocol";
-import type { Tab, TabId, TabSnapshot } from "./types";
+import { loadChrome, saveChrome } from "./persist";
+import {
+  EMPTY_CHROME,
+  type Label,
+  type Tab,
+  type TabChrome,
+  type TabColor,
+  type TabId,
+  type TabSnapshot,
+  type UiState,
+} from "./types";
 
 const INITIAL_SIZE: TermSize = { cols: 80, rows: 24 };
 
@@ -28,15 +38,39 @@ type Entry = {
 };
 
 let nextNumber = 1;
-let activeTabId: TabId | null = null;
-let snapshot: TabSnapshot = { tabs: [], activeTabId: null };
+let hydrated = false;
+let ui: UiState = {
+  activeTabId: null,
+  editingTabId: null,
+  sidebarCollapsed: false,
+};
+let snapshot: TabSnapshot = { tabs: [], ui };
 const entries: Entry[] = [];
 const listeners = new Set<() => void>();
+
+function cloneChrome(chrome: TabChrome): TabChrome {
+  return {
+    title: chrome.title,
+    pinned: chrome.pinned,
+    color: chrome.color,
+    labels: chrome.labels.map((label) => ({ id: label.id, text: label.text })),
+  };
+}
+
+function persist() {
+  saveChrome({
+    nextNumber,
+    tabs: entries.map((entry) => ({
+      id: entry.tab.id,
+      chrome: entry.tab.chrome,
+    })),
+  });
+}
 
 function publish() {
   snapshot = {
     tabs: entries.map((entry) => entry.tab),
-    activeTabId,
+    ui,
   };
   for (const listener of [...listeners]) listener();
 }
@@ -69,6 +103,32 @@ function sameForeground(
 function autoTitleFor(proc: ForegroundProcess | null): string {
   if (!proc) return "";
   return proc.comm;
+}
+
+function normalizeTitle(title: string | null): string | null {
+  if (title === null) return null;
+  const trimmed = title.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeLabels(labels: readonly Label[]): Label[] {
+  const next: Label[] = [];
+  const seen = new Set<string>();
+  for (const label of labels) {
+    const text = label.text.trim();
+    if (!text || !label.id || seen.has(label.id)) continue;
+    seen.add(label.id);
+    next.push({ id: label.id, text });
+  }
+  return next;
+}
+
+function sameLabels(left: readonly Label[], right: readonly Label[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every(
+    (label, index) =>
+      label.id === right[index]?.id && label.text === right[index]?.text,
+  );
 }
 
 function pushOutput(entry: Entry, data: Uint8Array) {
@@ -172,10 +232,65 @@ async function boot(entry: Entry) {
       sessionId,
       foreground,
       autoTitle: autoTitleFor(foreground),
+      oscTitle: null,
     },
   };
   publish();
   await flush(entry, sessionId);
+}
+
+function makeEntry(id: TabId, chrome: TabChrome): Entry {
+  return {
+    tab: {
+      id,
+      chrome: cloneChrome(chrome),
+      runtime: { kind: "starting" },
+    },
+    sessionId: null,
+    ready: false,
+    discarded: false,
+    task: Promise.resolve(),
+    pendingWrites: [],
+    pendingSize: null,
+    pendingForeground: null,
+    outputListener: null,
+    outputBuffer: [],
+    exitListener: null,
+    errorListener: null,
+    spawnError: null,
+    stopOutput: null,
+    stopExit: null,
+    stopForeground: null,
+  };
+}
+
+function updateChrome(id: TabId, patch: Partial<TabChrome>): boolean {
+  const entry = find(id);
+  if (!entry || entry.discarded) return false;
+  const next: TabChrome = {
+    title:
+      patch.title !== undefined
+        ? normalizeTitle(patch.title)
+        : entry.tab.chrome.title,
+    pinned: patch.pinned ?? entry.tab.chrome.pinned,
+    color: patch.color !== undefined ? patch.color : entry.tab.chrome.color,
+    labels:
+      patch.labels !== undefined
+        ? normalizeLabels(patch.labels)
+        : entry.tab.chrome.labels,
+  };
+  if (
+    next.title === entry.tab.chrome.title &&
+    next.pinned === entry.tab.chrome.pinned &&
+    next.color === entry.tab.chrome.color &&
+    sameLabels(next.labels, entry.tab.chrome.labels)
+  ) {
+    return false;
+  }
+  entry.tab = { ...entry.tab, chrome: next };
+  persist();
+  publish();
+  return true;
 }
 
 export const tabStore = {
@@ -190,35 +305,38 @@ export const tabStore = {
     return snapshot;
   },
 
+  hydrate() {
+    if (hydrated) return;
+    hydrated = true;
+    const saved = loadChrome();
+    nextNumber = saved.nextNumber;
+    if (saved.tabs.length === 0) {
+      void tabStore.createTab();
+      return;
+    }
+    for (const item of saved.tabs) {
+      const entry = makeEntry(item.id, item.chrome);
+      entries.push(entry);
+      entry.task = boot(entry);
+    }
+    ui = {
+      ...ui,
+      activeTabId: entries[0]?.tab.id ?? null,
+      editingTabId: null,
+    };
+    persist();
+    publish();
+  },
+
   createTab(): Promise<TabId> {
     const number = nextNumber;
     nextNumber += 1;
     const id = `tab_${number}` as TabId;
-    const entry: Entry = {
-      tab: {
-        id,
-        label: `Sesión ${number}`,
-        runtime: { kind: "starting" },
-      },
-      sessionId: null,
-      ready: false,
-      discarded: false,
-      task: Promise.resolve(),
-      pendingWrites: [],
-      pendingSize: null,
-      pendingForeground: null,
-      outputListener: null,
-      outputBuffer: [],
-      exitListener: null,
-      errorListener: null,
-      spawnError: null,
-      stopOutput: null,
-      stopExit: null,
-      stopForeground: null,
-    };
+    const entry = makeEntry(id, EMPTY_CHROME);
     entries.push(entry);
     entry.task = boot(entry);
-    activeTabId = id;
+    ui = { ...ui, activeTabId: id, editingTabId: null };
+    persist();
     publish();
     return entry.task.then(() => id);
   },
@@ -231,7 +349,12 @@ export const tabStore = {
     entry.discarded = true;
     const neighbor = entries[index + 1] ?? entries[index - 1];
     entries.splice(index, 1);
-    if (activeTabId === id) activeTabId = neighbor?.tab.id ?? null;
+    ui = {
+      ...ui,
+      activeTabId: ui.activeTabId === id ? (neighbor?.tab.id ?? null) : ui.activeTabId,
+      editingTabId: ui.editingTabId === id ? null : ui.editingTabId,
+    };
+    persist();
     publish();
     await entry.task;
     entry.stopOutput?.();
@@ -244,9 +367,64 @@ export const tabStore = {
   },
 
   activate(id: TabId) {
-    if (activeTabId === id) return;
     if (!find(id)) return;
-    activeTabId = id;
+    if (ui.activeTabId === id && ui.editingTabId === null) return;
+    ui = {
+      ...ui,
+      activeTabId: id,
+      editingTabId: ui.editingTabId === id ? ui.editingTabId : null,
+    };
+    publish();
+  },
+
+  beginEdit(id: TabId) {
+    if (!find(id)) return;
+    ui = { ...ui, activeTabId: id, editingTabId: id };
+    publish();
+  },
+
+  cancelEdit() {
+    if (ui.editingTabId === null) return;
+    ui = { ...ui, editingTabId: null };
+    publish();
+  },
+
+  setSidebarCollapsed(collapsed: boolean) {
+    if (ui.sidebarCollapsed === collapsed) return;
+    ui = { ...ui, sidebarCollapsed: collapsed };
+    publish();
+  },
+
+  setTitle(id: TabId, title: string | null) {
+    updateChrome(id, { title });
+    if (ui.editingTabId === id) {
+      ui = { ...ui, editingTabId: null };
+      publish();
+    }
+  },
+
+  setPinned(id: TabId, pinned: boolean) {
+    updateChrome(id, { pinned });
+  },
+
+  setColor(id: TabId, color: TabColor | null) {
+    updateChrome(id, { color });
+  },
+
+  setLabels(id: TabId, labels: readonly Label[]) {
+    updateChrome(id, { labels });
+  },
+
+  setOscTitle(id: TabId, title: string) {
+    const entry = find(id);
+    if (!entry || entry.discarded) return;
+    if (entry.tab.runtime.kind !== "running") return;
+    const oscTitle = title.trim() ? title.trim() : null;
+    if (entry.tab.runtime.oscTitle === oscTitle) return;
+    entry.tab = {
+      ...entry.tab,
+      runtime: { ...entry.tab.runtime, oscTitle },
+    };
     publish();
   },
 

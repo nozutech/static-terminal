@@ -39,7 +39,7 @@ export function AgentLogo({ agent }: { agent: AgentId | null }) {
   const markup = (agent && LOGOS[agent]) || LOGOS.terminal;
   return (
     <span
-      className="session-tab-logo-wrap"
+      className="tab-logo-wrap"
       data-agent={agent ? "true" : "false"}
       title={label}
       aria-hidden="true"
