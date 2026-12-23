@@ -1,20 +1,35 @@
 # Static
 
-Terminal para macOS. Esta versión no está firmada con un certificado de Apple Developer.
+Static is a terminal for macOS. Each tab runs a login shell in a pseudoterminal, and xterm.js draws it. The sidebar lists the tabs and shows the logo of the command line program in the foreground.
 
-## Instalar
+Static keeps several command line sessions distinct in that sidebar. Each tab can have a title, a pin, a color, and labels. After a restart, Static restores those values. Static does not save scrollback.
 
-1. Descarga el `.dmg` de la [última release](https://github.com/nozutech/static-terminal/releases/latest).
-2. Ábrelo y arrastra **static-terminal** a Aplicaciones.
-3. Ábrela desde Aplicaciones.
+## Install a release
 
-## Aviso de macOS
+1. Download the `.dmg` from the [latest release](https://github.com/nozutech/static-terminal/releases/latest). This build is for Apple Silicon.
+2. Open the disk image and drag static-terminal to Applications.
+3. Open the app from Applications.
 
-La primera vez, macOS muestra un aviso del estilo *«No se puede abrir porque Apple no puede comprobar si contiene software malicioso»* o *«está dañada y no se puede abrir»*. La app no está dañada: macOS bloquea las apps descargadas que no van firmadas ni notarizadas.
+## Development
 
-Para abrirla:
+You need Node.js, Rust, and the Xcode Command Line Tools.
 
-1. Clic derecho sobre **static-terminal** en Aplicaciones → **Abrir** → **Abrir**.
-2. Si el aviso no ofrece Abrir, ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el mensaje de static-terminal y pulsa **Abrir de todas formas**.
+```bash
+npm install
+npm run tauri dev
+```
 
-El aviso solo aparece la primera vez.
+## macOS and unsigned builds
+
+Release builds are not signed or notarized with an Apple Developer certificate yet. The first time you open a downloaded copy, macOS may say it cannot check the app for malware, or that the app is damaged. Gatekeeper blocks unsigned downloads. The app is not damaged.
+
+To open it:
+
+1. Right-click static-terminal in Applications, choose Open, then choose Open again.
+2. If that option is missing, open System Settings, then Privacy and Security. Find the message about static-terminal and click Open Anyway.
+
+macOS asks this only the first time.
+
+## License
+
+Static is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
