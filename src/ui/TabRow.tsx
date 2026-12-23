@@ -46,7 +46,6 @@ export function TabRow({ view }: { view: TabView }) {
           }
         }}
       >
-        <span className="tab-color-bar" aria-hidden="true" />
         <AgentLogo agent={view.agent} />
         <span className="tab-row-copy">
           <span className="tab-row-heading">
@@ -85,7 +84,11 @@ export function TabRow({ view }: { view: TabView }) {
             setMenuOpen((open) => !open);
           }}
         >
-          ···
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="3.5" cy="8" r="1.25" />
+            <circle cx="8" cy="8" r="1.25" />
+            <circle cx="12.5" cy="8" r="1.25" />
+          </svg>
         </button>
         <button
           type="button"
