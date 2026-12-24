@@ -1,9 +1,16 @@
 import type { AgentId, ForegroundProcess } from "../session/types";
 
+/** `{id}` becomes the shell-quoted session id. `{bin}` becomes the launcher seen in argv. */
+export type ResumeTemplate = {
+  withId: string | null;
+  latest: string;
+};
+
 export type AgentSpec = {
   id: AgentId;
   label: string;
   names: readonly string[];
+  resume: ResumeTemplate | null;
 };
 
 function agentId(value: string): AgentId {
@@ -27,71 +34,88 @@ export const AGENTS: readonly AgentSpec[] = [
     id: agentId("claude"),
     label: "Claude",
     names: ["claude", "claude-code"],
+    resume: { withId: "claude --resume {id}", latest: "claude --continue" },
   },
   {
     id: agentId("codex"),
     label: "Codex",
     names: ["codex"],
+    resume: { withId: "codex resume {id}", latest: "codex resume --last" },
   },
   {
     id: agentId("opencode"),
     label: "OpenCode",
     names: ["opencode"],
+    resume: { withId: "opencode --session {id}", latest: "opencode --continue" },
   },
   {
     id: agentId("gemini"),
     label: "Gemini",
     names: ["gemini", "gemini-cli"],
+    resume: { withId: "gemini --resume {id}", latest: "gemini --resume" },
   },
   {
     id: agentId("cursor"),
     label: "Cursor",
     names: ["cursor-agent", "agent"],
+    resume: { withId: "{bin} --resume={id}", latest: "{bin} resume" },
   },
   {
     id: agentId("copilot"),
     label: "Copilot",
     names: ["copilot", "github-copilot", "copilot-cli"],
+    resume: { withId: "copilot --resume={id}", latest: "copilot --continue" },
   },
   {
     id: agentId("aider"),
     label: "Aider",
     names: ["aider"],
+    resume: { withId: null, latest: "aider --restore-chat-history" },
   },
   {
     id: agentId("goose"),
     label: "Goose",
     names: ["goose"],
+    resume: {
+      withId: "goose session --resume --session-id {id}",
+      latest: "goose session --resume",
+    },
   },
   {
     id: agentId("qwen"),
     label: "Qwen",
     names: ["qwen", "qwen-code"],
+    resume: { withId: "qwen --resume {id}", latest: "qwen --continue" },
   },
   {
     id: agentId("vibe"),
     label: "Vibe",
     names: ["vibe", "mistral-vibe"],
+    resume: null,
   },
   {
     id: agentId("ollama"),
     label: "Ollama",
     names: ["ollama"],
+    resume: null,
   },
   {
     id: agentId("deepseek"),
     label: "DeepSeek",
     names: ["deepseek"],
+    resume: null,
   },
   {
     id: agentId("zai"),
     label: "Z.ai",
     names: ["zai", "zhipu", "glm", "glm-cli"],
+    resume: null,
   },
   {
     id: agentId("grok"),
     label: "Grok",
     names: ["grok", "grok-cli"],
+    resume: { withId: "grok --resume {id}", latest: "grok --continue" },
   },
 ];
 
@@ -166,4 +190,24 @@ export function resolveAgent(proc: ForegroundProcess | null): AgentId | null {
 export function agentLabel(id: AgentId | null): string | null {
   if (!id) return null;
   return AGENTS.find((spec) => spec.id === id)?.label ?? null;
+}
+
+function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9_.:@%+=,/-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export function resumeCommand(
+  agent: AgentId,
+  sessionId: string | null,
+  proc: ForegroundProcess,
+): string | null {
+  const template = AGENTS.find((spec) => spec.id === agent)?.resume;
+  if (!template) return null;
+  const bin = tokensOf(proc).includes("cursor-agent") ? "cursor-agent" : "agent";
+  const command =
+    sessionId && template.withId
+      ? template.withId.replace("{id}", () => shellQuote(sessionId))
+      : template.latest;
+  return command.replace("{bin}", bin);
 }

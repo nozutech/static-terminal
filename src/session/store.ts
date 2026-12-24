@@ -1,8 +1,10 @@
 import { sessionClient, type TermSize } from "../ipc/client";
 import type { ForegroundProcess, SessionId } from "../ipc/protocol";
 import { loadChrome, saveChrome } from "./persist";
+import { keepSessionId, nextResume } from "./resume";
 import {
   EMPTY_CHROME,
+  type AgentResume,
   type Label,
   type Tab,
   type TabChrome,
@@ -13,6 +15,7 @@ import {
 } from "./types";
 
 const INITIAL_SIZE: TermSize = { cols: 80, rows: 24 };
+const encoder = new TextEncoder();
 
 type OutputListener = (data: Uint8Array) => void;
 type ExitListener = (code: number | null) => void;
@@ -63,6 +66,8 @@ function persist() {
     tabs: entries.map((entry) => ({
       id: entry.tab.id,
       chrome: entry.tab.chrome,
+      cwd: entry.tab.cwd,
+      resume: entry.tab.resume,
     })),
   });
 }
@@ -95,6 +100,8 @@ function sameForeground(
     left.pid === right.pid &&
     left.comm === right.comm &&
     left.argv0 === right.argv0 &&
+    left.cwd === right.cwd &&
+    left.sessionId === right.sessionId &&
     left.argv.length === right.argv.length &&
     left.argv.every((arg, index) => arg === right.argv[index])
   );
@@ -144,15 +151,30 @@ function applyForeground(entry: Entry, proc: ForegroundProcess | null) {
     return;
   }
   if (entry.tab.runtime.kind !== "running") return;
-  if (sameForeground(entry.tab.runtime.foreground, proc)) return;
+  const prev = entry.tab.runtime.foreground;
+  const next = keepSessionId(prev, proc);
+  if (sameForeground(prev, next)) return;
+  const cwd = next?.cwd ?? entry.tab.cwd;
+  const resume = nextResume(entry.tab.resume, prev, next);
+  const changed = cwd !== entry.tab.cwd || resume !== entry.tab.resume;
   entry.tab = {
     ...entry.tab,
+    cwd,
+    resume,
     runtime: {
       ...entry.tab.runtime,
-      foreground: proc,
-      autoTitle: autoTitleFor(proc),
+      foreground: next,
+      autoTitle: autoTitleFor(next),
     },
   };
+  if (changed) persist();
+  publish();
+}
+
+function clearResume(entry: Entry) {
+  if (entry.tab.resume === null) return;
+  entry.tab = { ...entry.tab, resume: null };
+  persist();
   publish();
 }
 
@@ -200,6 +222,7 @@ async function boot(entry: Entry) {
   let sessionId: SessionId;
   try {
     sessionId = await sessionClient.spawn({
+      cwd: entry.tab.cwd ?? undefined,
       cols: INITIAL_SIZE.cols,
       rows: INITIAL_SIZE.rows,
     });
@@ -224,26 +247,33 @@ async function boot(entry: Entry) {
 
   const pending = entry.pendingForeground;
   entry.pendingForeground = null;
-  const foreground = pending?.value ?? null;
   entry.tab = {
     ...entry.tab,
     runtime: {
       kind: "running",
       sessionId,
-      foreground,
-      autoTitle: autoTitleFor(foreground),
+      foreground: null,
+      autoTitle: autoTitleFor(null),
       oscTitle: null,
     },
   };
+  applyForeground(entry, pending?.value ?? null);
   publish();
   await flush(entry, sessionId);
 }
 
-function makeEntry(id: TabId, chrome: TabChrome): Entry {
+function makeEntry(
+  id: TabId,
+  chrome: TabChrome,
+  cwd: string | null,
+  resume: AgentResume | null,
+): Entry {
   return {
     tab: {
       id,
       chrome: cloneChrome(chrome),
+      cwd,
+      resume,
       runtime: { kind: "starting" },
     },
     sessionId: null,
@@ -315,7 +345,7 @@ export const tabStore = {
       return;
     }
     for (const item of saved.tabs) {
-      const entry = makeEntry(item.id, item.chrome);
+      const entry = makeEntry(item.id, item.chrome, item.cwd, item.resume);
       entries.push(entry);
       entry.task = boot(entry);
     }
@@ -332,7 +362,7 @@ export const tabStore = {
     const number = nextNumber;
     nextNumber += 1;
     const id = `tab_${number}` as TabId;
-    const entry = makeEntry(id, EMPTY_CHROME);
+    const entry = makeEntry(id, EMPTY_CHROME, null, null);
     entries.push(entry);
     entry.task = boot(entry);
     ui = { ...ui, activeTabId: id, editingTabId: null };
@@ -426,6 +456,20 @@ export const tabStore = {
       runtime: { ...entry.tab.runtime, oscTitle },
     };
     publish();
+  },
+
+  resumeAgent(id: TabId) {
+    const entry = find(id);
+    const resume = entry?.tab.resume;
+    if (!entry || entry.discarded || !resume) return;
+    clearResume(entry);
+    tabStore.write(id, encoder.encode(`${resume.command}\n`));
+  },
+
+  dismissResume(id: TabId) {
+    const entry = find(id);
+    if (!entry || entry.discarded) return;
+    clearResume(entry);
   },
 
   write(id: TabId, data: Uint8Array) {

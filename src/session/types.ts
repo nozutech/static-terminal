@@ -25,6 +25,13 @@ export type TabChrome = {
   labels: readonly Label[];
 };
 
+export type AgentResume = {
+  agent: AgentId;
+  sessionId: string | null;
+  command: string;
+  cwd: string | null;
+};
+
 export type SessionRuntime =
   | { kind: "starting" }
   | {
@@ -39,6 +46,8 @@ export type SessionRuntime =
 export type Tab = {
   id: TabId;
   chrome: TabChrome;
+  cwd: string | null;
+  resume: AgentResume | null;
   runtime: SessionRuntime;
 };
 

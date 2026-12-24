@@ -1,9 +1,11 @@
 use serde::Serialize;
 
+use crate::process::session_id;
+
 const MAX_ARGS: usize = 64;
 const MAX_ARG_LEN: usize = 1024;
 
-/// Foreground job of a PTY. Logos are decided in TypeScript from this snapshot.
+/// Foreground job of a PTY. Logos and resume commands are decided in TypeScript from this snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ForegroundProcess {
@@ -11,6 +13,8 @@ pub(crate) struct ForegroundProcess {
     pub(crate) comm: String,
     pub(crate) argv0: Option<String>,
     pub(crate) argv: Vec<String>,
+    pub(crate) cwd: Option<String>,
+    pub(crate) session_id: Option<String>,
 }
 
 pub(crate) fn lookup(pid: u32) -> Option<ForegroundProcess> {
@@ -20,12 +24,54 @@ pub(crate) fn lookup(pid: u32) -> Option<ForegroundProcess> {
     let comm = comm_for(pid)?;
     let argv = argv_for(pid);
     let argv0 = argv.first().cloned();
+    let cwd = cwd_for(pid);
+    let session_id = session_id::lookup(pid, &argv);
     Some(ForegroundProcess {
         pid,
         comm,
         argv0,
         argv,
+        cwd,
+        session_id,
     })
+}
+
+#[cfg(target_os = "macos")]
+fn cwd_for(pid: u32) -> Option<String> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if n != size {
+        return None;
+    }
+    let info = unsafe { info.assume_init() };
+    vnode_path(&info.pvi_cdir)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn vnode_path(info: &libc::vnode_info_path) -> Option<String> {
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            info.vip_path.as_ptr().cast::<u8>(),
+            std::mem::size_of_val(&info.vip_path),
+        )
+    };
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let path = std::str::from_utf8(&bytes[..end]).ok()?;
+    if path.is_empty() {
+        None
+    } else {
+        Some(path.to_owned())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -183,6 +229,12 @@ fn argv_for(pid: u32) -> Vec<String> {
         .collect()
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cwd_for(pid: u32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+    path.to_str().map(str::to_owned)
+}
+
 #[cfg(not(unix))]
 fn comm_for(_pid: u32) -> Option<String> {
     None
@@ -191,6 +243,11 @@ fn comm_for(_pid: u32) -> Option<String> {
 #[cfg(not(unix))]
 fn argv_for(_pid: u32) -> Vec<String> {
     Vec::new()
+}
+
+#[cfg(not(unix))]
+fn cwd_for(_pid: u32) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
@@ -220,5 +277,14 @@ mod tests {
         assert_eq!(proc.pid, std::process::id());
         assert!(!proc.comm.is_empty());
         assert!(!proc.argv.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lookup_self_reports_cwd() {
+        let proc = lookup(std::process::id()).expect("current process");
+        let expected = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let cwd = std::path::PathBuf::from(proc.cwd.expect("cwd"));
+        assert_eq!(cwd.canonicalize().unwrap(), expected);
     }
 }

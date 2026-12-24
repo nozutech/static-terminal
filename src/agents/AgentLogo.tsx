@@ -34,12 +34,18 @@ const LOGOS: Record<string, string> = {
   grok: grokLogo,
 };
 
-export function AgentLogo({ agent }: { agent: AgentId | null }) {
+export function AgentLogo({
+  agent,
+  className = "tab-logo-wrap",
+}: {
+  agent: AgentId | null;
+  className?: string;
+}) {
   const label = agentLabel(agent) ?? "Terminal";
   const markup = (agent && LOGOS[agent]) || LOGOS.terminal;
   return (
     <span
-      className="tab-logo-wrap"
+      className={className}
       data-agent={agent ? "true" : "false"}
       title={label}
       aria-hidden="true"

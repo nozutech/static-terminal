@@ -47,10 +47,7 @@ export default function App() {
   return (
     <main className="app">
       <Sidebar tabs={tabs} ui={ui} />
-      <TerminalStage
-        tabIds={tabs.map((tab) => tab.id)}
-        activeTabId={ui.activeTabId}
-      />
+      <TerminalStage tabs={tabs} activeTabId={ui.activeTabId} />
     </main>
   );
 }

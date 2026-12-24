@@ -10,6 +10,8 @@ export type ForegroundProcess = {
   comm: string;
   argv0: string | null;
   argv: string[];
+  cwd: string | null;
+  sessionId: string | null;
 };
 
 export type SessionForeground = {
@@ -57,7 +59,13 @@ export function parseForegroundProcess(value: unknown): ForegroundProcess | null
     comm: record.comm,
     argv0: record.argv0,
     argv,
+    cwd: optionalString(record.cwd),
+    sessionId: optionalString(record.sessionId),
   };
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 export function parseSessionForeground(value: unknown): SessionForeground | null {

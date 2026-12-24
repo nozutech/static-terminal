@@ -1,6 +1,9 @@
+import { agentLabel } from "../agents/catalog";
 import {
   EMPTY_CHROME,
   isTabColor,
+  type AgentId,
+  type AgentResume,
   type Label,
   type TabChrome,
   type TabColor,
@@ -12,6 +15,8 @@ const STORAGE_KEY = "static.chrome.v1";
 export type PersistedTab = {
   id: TabId;
   chrome: TabChrome;
+  cwd: string | null;
+  resume: AgentResume | null;
 };
 
 export type PersistedChrome = {
@@ -53,6 +58,28 @@ function parseChrome(value: unknown): TabChrome {
   return { title, pinned, color, labels };
 }
 
+function parseCwd(value: unknown): string | null {
+  return typeof value === "string" && value.startsWith("/") ? value : null;
+}
+
+function parseResume(value: unknown): AgentResume | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.agent !== "string") return null;
+  const agent = record.agent as AgentId;
+  if (!agentLabel(agent)) return null;
+  if (typeof record.command !== "string" || !record.command.trim()) return null;
+  return {
+    agent,
+    sessionId:
+      typeof record.sessionId === "string" && record.sessionId.length > 0
+        ? record.sessionId
+        : null,
+    command: record.command,
+    cwd: parseCwd(record.cwd),
+  };
+}
+
 function parseTab(value: unknown): PersistedTab | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
@@ -60,6 +87,8 @@ function parseTab(value: unknown): PersistedTab | null {
   return {
     id: record.id as TabId,
     chrome: parseChrome(record.chrome),
+    cwd: parseCwd(record.cwd),
+    resume: parseResume(record.resume),
   };
 }
 
@@ -123,6 +152,8 @@ export function saveChrome(state: PersistedChrome): void {
               text: label.text,
             })),
           },
+          cwd: tab.cwd,
+          resume: tab.resume,
         })),
       }),
     );

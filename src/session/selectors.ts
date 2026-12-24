@@ -1,9 +1,14 @@
 import { resolveAgent } from "../agents/catalog";
-import type { AgentId, Tab, TabView, UiState } from "./types";
+import type { AgentId, AgentResume, Tab, TabView, UiState } from "./types";
 
 export function tabAgent(tab: Tab): AgentId | null {
   if (tab.runtime.kind !== "running") return null;
   return resolveAgent(tab.runtime.foreground);
+}
+
+export function resumeBanner(tab: Tab): AgentResume | null {
+  if (tab.runtime.kind === "exited" || tabAgent(tab)) return null;
+  return tab.resume;
 }
 
 export function automaticTitle(tab: Tab): string {

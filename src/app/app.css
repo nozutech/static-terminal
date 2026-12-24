@@ -64,7 +64,8 @@ body,
 
 .sidebar button,
 .tab-row button,
-.tab-menu button {
+.tab-menu button,
+.resume-banner button {
   font: inherit;
   color: inherit;
   background: none;
@@ -77,6 +78,7 @@ body,
 .tab-row button:focus-visible,
 .tab-row-main:focus-visible,
 .tab-menu button:focus-visible,
+.resume-banner button:focus-visible,
 .tab-title-input:focus-visible,
 .tab-menu input:focus-visible {
   outline: 1px solid #5c6370;
@@ -495,4 +497,106 @@ body,
 
 .terminal-screen .xterm-helper-textarea:focus {
   outline: none;
+}
+
+.resume-banner {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #141516;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  font-size: 12px;
+}
+
+.resume-banner-logo {
+  position: absolute;
+  top: 50%;
+  left: -14px;
+  transform: translateY(-50%);
+  color: var(--agent);
+  opacity: 0.08;
+  pointer-events: none;
+}
+
+.resume-banner-logo svg {
+  display: block;
+  width: 112px;
+  height: 112px;
+}
+
+.resume-banner-copy {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.resume-banner-copy p {
+  margin: 0;
+  color: var(--text);
+}
+
+.resume-banner-copy code {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #0d0e0f;
+  color: #c8c6c0;
+  font: inherit;
+  user-select: text;
+}
+
+.resume-banner-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.resume-banner-actions button {
+  min-width: 8ch;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: #23262b;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.resume-banner-actions button:hover {
+  background: #2a2c30;
+}
+
+.resume-banner-actions .resume-banner-primary {
+  color: var(--agent);
+}
+
+.resume-banner-actions .resume-banner-dismiss {
+  min-width: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  color: #8b9098;
+  line-height: 1;
+}
+
+.resume-banner-actions .resume-banner-dismiss:hover {
+  background: #2a2c30;
+  color: var(--text);
 }

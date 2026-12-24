@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { tabStore } from "../session/store";
@@ -10,9 +10,11 @@ const encoder = new TextEncoder();
 export function TerminalHost({
   tabId,
   active,
+  children,
 }: {
   tabId: TabId;
   active: boolean;
+  children?: ReactNode;
 }) {
   const screenRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -120,6 +122,7 @@ export function TerminalHost({
       aria-hidden={!active}
       onMouseDown={() => termRef.current?.focus()}
     >
+      {children}
       <div ref={screenRef} className="terminal-screen" />
     </div>
   );
